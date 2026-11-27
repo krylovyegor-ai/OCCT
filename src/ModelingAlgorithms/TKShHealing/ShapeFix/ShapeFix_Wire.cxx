@@ -1752,6 +1752,57 @@ bool ShapeFix_Wire::FixShifted()
     sbwd->Add(E1);
   }
 
+  // If the wire passes through two different singular points of the surface
+  // (e.g. a face on a sphere bounded by two meridians going from pole to pole),
+  // start the traversal at a singular point. Otherwise, when the wire starts in
+  // the middle of the chain lying on the seam, the first edges of this chain are
+  // already shifted by the period to join the last ones while the rest of the
+  // chain is not yet, so the "bi-meridian" analysis below sees an inconsistent
+  // chain, does nothing, and the wire is left with the wrong orientation.
+  {
+    bool hasDegenerated = false;
+    for (int i = 1; i <= sbwd->NbEdges() && !hasDegenerated; i++)
+    {
+      hasDegenerated = BRep_Tool::Degenerated(sbwd->Edge(i));
+    }
+    int    aFirstSing = 0;
+    bool   isTwoSing  = false;
+    gp_Pnt aSingPnt;
+    for (int i = 1; i <= sbwd->NbEdges() && !hasDegenerated && !isTwoSing; i++)
+    {
+      TopoDS_Vertex aV = sae.FirstVertex(sbwd->Edge(i));
+      if (aV.IsNull())
+      {
+        continue;
+      }
+      const gp_Pnt aP = BRep_Tool::Pnt(aV);
+      gp_Pnt2d     aDegP1, aDegP2;
+      double       aDegT1, aDegT2;
+      if (!surf->DegeneratedValues(aP,
+                                   std::max(Precision(), BRep_Tool::Tolerance(aV)),
+                                   aDegP1,
+                                   aDegP2,
+                                   aDegT1,
+                                   aDegT2))
+      {
+        continue;
+      }
+      if (aFirstSing == 0)
+      {
+        aFirstSing = i;
+        aSingPnt   = aP;
+      }
+      else if (aSingPnt.SquareDistance(aP) >= Precision() * Precision())
+      {
+        isTwoSing = true;
+      }
+    }
+    if (isTwoSing && aFirstSing > 1)
+    {
+      sbwd->SetLast(aFirstSing - 1);
+    }
+  }
+
   ShapeBuild_Edge sbe;
   int             nb  = sbwd->NbEdges();
   bool            end = (nb == 0), degstop = false;
