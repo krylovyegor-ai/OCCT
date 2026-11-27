@@ -1754,11 +1754,13 @@ bool ShapeFix_Wire::FixShifted()
 
   // If the wire passes through two different singular points of the surface
   // (e.g. a face on a sphere bounded by two meridians going from pole to pole),
-  // start the traversal at a singular point. Otherwise, when the wire starts in
-  // the middle of the chain lying on the seam, the first edges of this chain are
-  // already shifted by the period to join the last ones while the rest of the
-  // chain is not yet, so the "bi-meridian" analysis below sees an inconsistent
-  // chain, does nothing, and the wire is left with the wrong orientation.
+  // the "bi-meridian" analysis below compares the two chains of edges between
+  // these points. It works only if each chain is already continuous in 2D.
+  // A chain lying on the seam may be projected partly at one side of the seam
+  // and partly at the other (e.g. when it is split by an edge going off the
+  // seam); then the analysis sees an inconsistent chain, does nothing, and the
+  // wire is left with the wrong orientation. So start the traversal at a
+  // singular point and make each chain continuous before the main loop.
   {
     bool hasDegenerated = false;
     for (int i = 1; i <= sbwd->NbEdges() && !hasDegenerated; i++)
@@ -1800,6 +1802,59 @@ bool ShapeFix_Wire::FixShifted()
     if (isTwoSing && aFirstSing > 1)
     {
       sbwd->SetLast(aFirstSing - 1);
+    }
+    if (isTwoSing)
+    {
+      ShapeBuild_Edge aSbe;
+      for (int i = 2; i <= sbwd->NbEdges(); i++)
+      {
+        TopoDS_Edge   anE1 = sbwd->Edge(i - 1);
+        TopoDS_Edge   anE2 = sbwd->Edge(i);
+        TopoDS_Vertex aV   = sae.FirstVertex(anE2);
+        if (aV.IsNull())
+        {
+          continue;
+        }
+        gp_Pnt2d aDegP1, aDegP2;
+        double   aDegT1, aDegT2;
+        if (surf->DegeneratedValues(BRep_Tool::Pnt(aV),
+                                    std::max(Precision(), BRep_Tool::Tolerance(aV)),
+                                    aDegP1,
+                                    aDegP2,
+                                    aDegT1,
+                                    aDegT2))
+        {
+          continue; // chains are not joined across singular points
+        }
+        occ::handle<Geom2d_Curve> aC1, aC2;
+        double                    aF1, aL1, aF2, aL2;
+        if (!sae.PCurve(anE1, Face(), aC1, aF1, aL1, true)
+            || !sae.PCurve(anE2, Face(), aC2, aF2, aL2, true))
+        {
+          continue;
+        }
+        const gp_Pnt2d aP1 = aC1->Value(aL1);
+        const gp_Pnt2d aP2 = aC2->Value(aF2);
+        double         aDU = 0., aDV = 0.;
+        if (uclosed && std::abs(aP2.X() - aP1.X()) > URange - UTol)
+        {
+          aDU = ShapeAnalysis::AdjustByPeriod(aP2.X(), aP1.X(), URange);
+        }
+        if (vclosed && std::abs(aP2.Y() - aP1.Y()) > VRange - VTol)
+        {
+          aDV = ShapeAnalysis::AdjustByPeriod(aP2.Y(), aP1.Y(), VRange);
+        }
+        if (aDU == 0. && aDV == 0.)
+        {
+          continue;
+        }
+        gp_Trsf2d aShift;
+        aShift.SetTranslation(gp_Vec2d(aDU, aDV));
+        occ::handle<Geom2d_Curve> aC2New = occ::down_cast<Geom2d_Curve>(aC2->Transformed(aShift));
+        aSbe.ReplacePCurve(anE2, aC2New, Face());
+        UpdateEdgeUVPoints(anE2, Face());
+        myLastFixStatus |= ShapeExtend::EncodeStatus(ShapeExtend_DONE1);
+      }
     }
   }
 
